@@ -5,10 +5,12 @@ import vm from 'node:vm';
 
 const html = readFileSync(new URL('../static/materials_inventory.html', import.meta.url), 'utf8');
 const helper = html.match(/function applyFiberMapReference\(data\)\{[\s\S]*?\n\}/)?.[0];
+const targetHelper = html.match(/function rolloutTargetFor\(city,area,designOverride=null\)\{[\s\S]*?\n\}/)?.[0];
 const areaHelpers = html.split(/\r?\n/).filter(line => /^function (normalizeText|canonicalRolloutArea|displayRolloutArea|sameRolloutDashboardArea|rolloutDashboardAreaOptions)\(/.test(line)).join('\n');
 const planHelper = html.match(/function rolloutPlanFor\(city,area\)\{[\s\S]*?\n\}/)?.[0];
 
 assert.ok(helper, 'fiber-map dashboard reference merger should be present');
+assert.ok(targetHelper, 'dashboard target calculator should be present');
 assert.ok(areaHelpers.includes('function rolloutDashboardAreaOptions('), 'dashboard area option builder should be present');
 assert.ok(planHelper, 'dashboard plan lookup helper should be present');
 
@@ -70,6 +72,30 @@ test('Area Builder map targets take precedence over stale static Mansoura target
   assert.equal(Object.hasOwn(plan, 'dashboardXboxTargetOverride'), false);
   assert.equal(Object.hasOwn(plan, 'dashboardSingleCoreTargetOverride'), false);
   assert.equal(Object.hasOwn(plan, 'dashboardUsersTargetOverride'), false);
+});
+
+test('dynamic Maqawba cable target follows the saved map, not the actual cable override', () => {
+  const context = vm.createContext({
+    rolloutPlanFor: () => ({
+      dynamic: true,
+      targetCableMeters: 48045,
+      targetSubEndBox: 468,
+      targetHubBox: 35,
+      targetXbox: 3,
+      targetUsers: 3728,
+      dashboardCableMetersOverride: 37765,
+    }),
+    wfmDesignTargetFor: () => null,
+    isMaqawbaRolloutArea: area => area === 'Maqawba',
+  });
+  vm.runInContext(targetHelper, context);
+  const target = JSON.parse(vm.runInContext("JSON.stringify(rolloutTargetFor('Misurata', 'Maqawba'))", context));
+
+  assert.equal(target.cableMeters, 48045);
+  assert.equal(target.subEndBox, 468);
+  assert.equal(target.hubBox, 35);
+  assert.equal(target.xbox, 3);
+  assert.equal(target.users, 3728);
 });
 
 test('non-dynamic map references keep intentionally configured dashboard targets', () => {
