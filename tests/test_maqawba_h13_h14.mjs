@@ -55,9 +55,9 @@ test('Maqawba dashboard targets include the new design without changing actuals'
   const plan = html.split('\n').find(row => row.includes("area:'Maqawba'"));
   assert.ok(plan);
   for (const expected of [
-    'targetSubEndBox:474', 'targetHubBox:35', 'targetXbox:3', 'targetCableMeters:44400', 'targetUsers:3728',
-    'dashboardCableTargetOverride:44400', 'dashboardSubEndTargetOverride:474', 'dashboardHubTargetOverride:35',
-    'dashboardXboxTargetOverride:3', 'dashboardSingleCoreTargetOverride:474', 'dashboardUsersTargetOverride:3728',
+    'targetSubEndBox:468', 'targetHubBox:35', 'targetXbox:3', 'targetCableMeters:48045', 'targetUsers:3728',
+    'dashboardCableTargetOverride:48045', 'dashboardSubEndTargetOverride:468', 'dashboardHubTargetOverride:35',
+    'dashboardXboxTargetOverride:3', 'dashboardSingleCoreTargetOverride:468', 'dashboardUsersTargetOverride:3728',
     'dashboardCableMetersOverride:37765', 'dashboardSubEndOverride:408',
   ]) assert.ok(plan.includes(expected), `missing ${expected}`);
   assert.ok(!plan.includes('dashboardSingleCoreOverride:'), 'actual single-core count must remain based on rollout records');
