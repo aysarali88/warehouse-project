@@ -35,9 +35,9 @@ test('Maqawba dashboard preserves targets without freezing actual single-core co
   const line = html.split('\n').find(row => row.includes("area:'Maqawba'"));
   assert.ok(line);
   for (const expected of [
-    'targetSubEndBox:440', 'targetHubBox:32', 'targetXbox:3', 'targetCableMeters:40915', 'targetUsers:3456',
-    'dashboardCableTargetOverride:40915', 'dashboardSubEndTargetOverride:440', 'dashboardHubTargetOverride:32',
-    'dashboardXboxTargetOverride:3', 'dashboardSingleCoreTargetOverride:440', 'dashboardUsersTargetOverride:3456',
+    'targetSubEndBox:474', 'targetHubBox:35', 'targetXbox:3', 'targetCableMeters:44400', 'targetUsers:3728',
+    'dashboardCableTargetOverride:44400', 'dashboardSubEndTargetOverride:474', 'dashboardHubTargetOverride:35',
+    'dashboardXboxTargetOverride:3', 'dashboardSingleCoreTargetOverride:474', 'dashboardUsersTargetOverride:3728',
     'dashboardCableMetersOverride:37765', 'dashboardSubEndOverride:408',
   ]) assert.ok(line.includes(expected), `missing ${expected}`);
   assert.ok(!line.includes('dashboardSingleCoreOverride:'), 'actual single-core count should be calculated from rollout records');
