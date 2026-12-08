@@ -269,20 +269,42 @@ class RolloutConsumptionTests(unittest.TestCase):
         fixture = self.make_fixture()
         self.confirm(fixture)
         for operation in ("edit", "delete", "upsert"):
-            with self.subTest(operation=operation), SessionLocal() as db:
-                with self.assertRaises(main.HTTPException) as error:
-                    if operation == "edit":
-                        main.edit_rollout_field_entry(fixture["record_id"], {}, self.request("Admin"), db)
-                    elif operation == "delete":
-                        main.delete_rollout_field_entry(fixture["record_id"], {}, self.request("Admin"), db)
-                    else:
-                        main.save_record({"ID": fixture["record_id"], "Area": "Changed"}, self.request("Admin"), db)
-                self.assertEqual(error.exception.status_code, 409)
-                db.rollback()
+            roles = ("Admin", "Requester") if operation == "delete" else ("Admin",)
+            for role in roles:
+                with self.subTest(operation=operation, role=role), SessionLocal() as db:
+                    with self.assertRaises(main.HTTPException) as error:
+                        if operation == "edit":
+                            main.edit_rollout_field_entry(fixture["record_id"], {}, self.request(role), db)
+                        elif operation == "delete":
+                            main.delete_rollout_field_entry(fixture["record_id"], {}, self.request(role), db)
+                        else:
+                            main.save_record({"ID": fixture["record_id"], "Area": "Changed"}, self.request(role), db)
+                    self.assertEqual(error.exception.status_code, 409)
+                    db.rollback()
         with SessionLocal() as db:
             self.assertIsNotNone(db.query(RolloutRecord).filter_by(record_id=fixture["record_id"]).first())
         self.assertEqual(self.site_quantity(fixture), Decimal("44.000000"))
         self.assertEqual(len(self.consumption_movements(fixture)), 1)
+
+    def test_requester_can_delete_unconfirmed_field_entry_but_other_roles_cannot(self):
+        fixture = self.make_fixture(status="In Progress", actual=1)
+        with SessionLocal() as db:
+            result = main.delete_rollout_field_entry(
+                fixture["record_id"], {}, self.request("Requester"), db,
+            )
+            self.assertTrue(result["success"])
+            self.assertEqual(result["record_id"], fixture["record_id"])
+            self.assertIsNone(db.query(RolloutRecord).filter_by(record_id=fixture["record_id"]).first())
+
+        restricted = self.make_fixture(status="In Progress", actual=1)
+        with SessionLocal() as db:
+            with self.assertRaises(main.HTTPException) as error:
+                main.delete_rollout_field_entry(
+                    restricted["record_id"], {}, self.request("Management"), db,
+                )
+            self.assertEqual(error.exception.status_code, 403)
+            db.rollback()
+            self.assertIsNotNone(db.query(RolloutRecord).filter_by(record_id=restricted["record_id"]).first())
 
     def test_reversal_restores_site_balance_without_removing_history(self):
         fixture = self.make_fixture()
