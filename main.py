@@ -7678,7 +7678,7 @@ def edit_rollout_field_entry(record_id: str, data: dict, request: Request, db: S
 
 @app.delete("/api/warehouse/rollout-field-entry/{record_id}")
 def delete_rollout_field_entry(record_id: str, data: dict, request: Request, db: Session = Depends(db_session)):
-    require_roles(request, "Admin")
+    require_roles(request, "Requester", "Admin")
 
     row = (
         db.query(RolloutRecord)
