@@ -635,7 +635,7 @@ def serialize_app_user(row, fallback: bool = False) -> dict:
         "email": (row.get("email") if fallback else row.email) or "",
         "warehouse_name": (row.get("warehouse_name") if fallback else row.warehouse_name) or "",
         "can_request_materials": bool(row.get("can_request_materials", False) if fallback else getattr(row, "can_request_materials", False))
-        if is_single_ran(program) and role.strip().lower() == "warehouse manager"
+        if role.strip().lower() == "warehouse manager"
         else False,
         "is_fallback": fallback,
     }
@@ -863,8 +863,15 @@ def movement_notification_recipients(db: Session, program: str, recipients: list
     return normalize_email_list(recipients + sr_admin_movement_notification_emails(db, program))
 
 
-def active_user_emails(db: Session, role: str, identifiers: list[str] | None = None) -> list[str]:
+def active_user_emails(
+    db: Session,
+    role: str,
+    identifiers: list[str] | None = None,
+    program: str | None = None,
+) -> list[str]:
     query = db.query(AppUser).filter(AppUser.status == "active", func.lower(AppUser.role) == role.strip().lower())
+    if program:
+        query = query.filter(AppUser.program == normalize_program(program))
     rows = query.all()
     if identifiers:
         keys: set[str] = set()
@@ -876,6 +883,7 @@ def active_user_emails(db: Session, role: str, identifiers: list[str] | None = N
             for row in rows
             if normalize_usage_key(row.username) in keys
             or normalize_usage_key(row.name) in keys
+            or warehouse_scope_is_all(getattr(row, "warehouse_name", ""))
             or bool(warehouse_scope_keys(getattr(row, "warehouse_name", "")).intersection(keys))
         ]
     return normalize_email_list([row.email for row in rows])
@@ -883,7 +891,11 @@ def active_user_emails(db: Session, role: str, identifiers: list[str] | None = N
 
 def requester_notification_emails(row: MaterialRequisition, db: Session) -> list[str]:
     identifiers = [row.requester_name, row.created_by]
-    return active_user_emails(db, "requester", identifiers)
+    return active_user_emails(db, "requester", identifiers, row.program)
+
+
+def warehouse_scope_is_all(value: str) -> bool:
+    return normalize_usage_key(value) in {"all", "allwarehouses", "allwh"}
 
 
 def warehouse_scope_keys(value: str) -> set[str]:
@@ -901,8 +913,10 @@ def warehouse_scope_keys(value: str) -> set[str]:
 
 
 def warehouse_scope_matches(viewer: str, warehouse_name: str) -> bool:
-    viewer_keys = warehouse_scope_keys(viewer)
     warehouse_key = normalize_usage_key(warehouse_name)
+    if warehouse_scope_is_all(viewer):
+        return bool(warehouse_key) and "damage" not in warehouse_key
+    viewer_keys = warehouse_scope_keys(viewer)
     if "freezone" in warehouse_key:
         warehouse_keys = {"freezone", "misuratafreezone", "misratafreezone"}
     elif any(token in warehouse_key for token in ("misurata", "misrata", "misrat")):
@@ -923,17 +937,17 @@ def warehouse_manager_handles_mr(viewer: str, row: MaterialRequisition) -> bool:
 
 def warehouse_manager_notification_emails(row: MaterialRequisition, db: Session) -> list[str]:
     identifiers = [row.site_address or TEMP_MR_WAREHOUSE_MANAGER_OVERRIDE or (row.warehouse.name if row.warehouse else "")]
-    return active_user_emails(db, "warehouse manager", identifiers)
+    return active_user_emails(db, "warehouse manager", identifiers, row.program)
 
 
 def transfer_source_warehouse_manager_emails(row: MaterialTransfer, db: Session) -> list[str]:
     identifiers = [row.from_warehouse.name if row.from_warehouse else ""]
-    return active_user_emails(db, "warehouse manager", identifiers)
+    return active_user_emails(db, "warehouse manager", identifiers, row.program)
 
 
 def transfer_destination_warehouse_manager_emails(row: MaterialTransfer, db: Session) -> list[str]:
     identifiers = [row.to_warehouse.name if row.to_warehouse else ""]
-    return active_user_emails(db, "warehouse manager", identifiers)
+    return active_user_emails(db, "warehouse manager", identifiers, row.program)
 
 
 def is_source_warehouse_manager(actor: str, row: MaterialTransfer, db: Session) -> bool:
@@ -1757,7 +1771,7 @@ def session_user_payload(user: AppUser, program: str) -> dict:
         "warehouse_name": user.warehouse_name or "",
         "area_builder_access": bool(user.area_builder_access) or is_admin_role(user.role),
         "can_request_materials": bool(getattr(user, "can_request_materials", False))
-        if is_single_ran(program_key) and user.role.strip().lower() == "warehouse manager"
+        if user.role.strip().lower() == "warehouse manager"
         else False,
     }
 
@@ -1796,13 +1810,12 @@ def can_request_materials(user: AppUser, program: str = DEFAULT_PROGRAM) -> bool
     role = user.role.strip().lower()
     if role in {"admin", "management", "requester"}:
         return True
-    return role == "warehouse manager" and is_single_ran(program) and bool(getattr(user, "can_request_materials", False))
+    return role == "warehouse manager" and bool(getattr(user, "can_request_materials", False))
 
 
 def can_manager_view_own_requisitions(user: AppUser, program: str = DEFAULT_PROGRAM) -> bool:
     return (
-        is_single_ran(program)
-        and user.role.strip().lower() == "warehouse manager"
+        user.role.strip().lower() == "warehouse manager"
         and bool(getattr(user, "can_request_materials", False))
     )
 
@@ -1854,7 +1867,11 @@ def user_can_access_warehouse(user: AppUser, warehouse: Warehouse | None) -> boo
     role = user.role.strip().lower()
     if role in {"admin", "management"}:
         return True
-    return role == "warehouse manager" and warehouse is not None and warehouse_scope_matches(user.warehouse_name or user.username or user.name, warehouse.name)
+    if role != "warehouse manager" or warehouse is None:
+        return False
+    if warehouse_scope_is_all(user.warehouse_name):
+        return warehouse.status != VIRTUAL_DAMAGE_WAREHOUSE_STATUS
+    return warehouse_scope_matches(user.warehouse_name or user.username or user.name, warehouse.name)
 
 
 def require_warehouse_access(request: Request, db: Session, warehouse_id: int, program: str) -> Warehouse:
@@ -1871,14 +1888,13 @@ def allowed_warehouse_ids(request: Request, db: Session, program: str) -> list[i
     if user.role.strip().lower() != "warehouse manager":
         return []
     scope = user.warehouse_name or user.username or user.name
-    return [
-        row.id
-        for row in db.query(Warehouse).filter(
-            Warehouse.program == normalize_program(program),
-            or_(Warehouse.status.is_(None), Warehouse.status != VIRTUAL_DAMAGE_WAREHOUSE_STATUS),
-        ).all()
-        if warehouse_scope_matches(scope, row.name)
-    ]
+    warehouses = db.query(Warehouse).filter(
+        Warehouse.program == normalize_program(program),
+        or_(Warehouse.status.is_(None), Warehouse.status != VIRTUAL_DAMAGE_WAREHOUSE_STATUS),
+    ).all()
+    if warehouse_scope_is_all(scope):
+        return [row.id for row in warehouses]
+    return [row.id for row in warehouses if warehouse_scope_matches(scope, row.name)]
 
 
 def regular_warehouse_ids_query(db: Session, program: str):
@@ -6356,7 +6372,7 @@ def create_app_user(data: AppUserIn, request: Request, db: Session = Depends(db_
         existing.name = data.name.strip() or username
         existing.email = data.email.strip()
         existing.warehouse_name = data.warehouse_name.strip()
-        existing.can_request_materials = bool(data.can_request_materials) and is_single_ran(program_key) and role.strip().lower() == "warehouse manager"
+        existing.can_request_materials = bool(data.can_request_materials) and role.strip().lower() == "warehouse manager"
         if password:
             existing.password_hash = hash_password(password)
         user = existing
@@ -6372,7 +6388,7 @@ def create_app_user(data: AppUserIn, request: Request, db: Session = Depends(db_
             role=role,
             email=data.email.strip(),
             warehouse_name=data.warehouse_name.strip(),
-            can_request_materials=bool(data.can_request_materials) and is_single_ran(program_key) and role.strip().lower() == "warehouse manager",
+            can_request_materials=bool(data.can_request_materials) and role.strip().lower() == "warehouse manager",
             password_hash=password_hash,
             status="active",
         )
@@ -11815,6 +11831,8 @@ def create_material_requisition(data: MaterialRequisitionIn, request: Request, d
                 }
     data.site_id = resolved_site_name(db, program_key, data.site_id)
     warehouse = require_warehouse(db, data.warehouse_id, program_key)
+    if user.role.strip().lower() == "warehouse manager" and not user_can_access_warehouse(user, warehouse):
+        raise HTTPException(status_code=403, detail="You do not have access to this warehouse")
     data.created_by = actor
     data.requester_name = data.created_by
     if not data.items:
@@ -11945,7 +11963,9 @@ def resubmit_material_requisition(requisition_id: int, data: MaterialRequisition
         )
     if row.status != "returned_for_edit":
         raise HTTPException(status_code=400, detail=f"MR cannot be edited from status {row.status}")
-    require_warehouse(db, data.warehouse_id, program_key)
+    warehouse = require_warehouse(db, data.warehouse_id, program_key)
+    if user.role.strip().lower() == "warehouse manager" and not user_can_access_warehouse(user, warehouse):
+        raise HTTPException(status_code=403, detail="You do not have access to this warehouse")
     if not data.items:
         raise HTTPException(status_code=400, detail="At least one item is required")
     products_by_id = validate_material_requisition_part_numbers(db, data.items, program_key)

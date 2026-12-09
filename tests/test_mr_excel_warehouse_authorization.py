@@ -22,6 +22,7 @@ os.environ["SESSION_SECRET"] = "isolated-mr-import-test-session-secret-32chars"
 import main
 from database import SessionLocal
 from models import (
+    AppUser,
     IssueOrder,
     MaterialRequisition,
     Product,
@@ -52,6 +53,12 @@ class MaterialRequisitionExcelWarehouseAuthorizationTests(unittest.TestCase):
         self.test_key = self.id().rsplit(".", 1)[-1]
         self.tripoli = Warehouse(program="FTTH", name=f"Tripoli {self.test_key}")
         self.misurata = Warehouse(program="FTTH", name=f"Misurata {self.test_key}")
+        self.freezone = Warehouse(program="FTTH", name=f"Misurata Free Zone {self.test_key}")
+        self.damage = Warehouse(
+            program="FTTH",
+            name=f"Damage {self.test_key}",
+            status=main.VIRTUAL_DAMAGE_WAREHOUSE_STATUS,
+        )
         self.product = Product(
             program="FTTH",
             sku=f"MR-AUTH-{self.test_key}",
@@ -60,7 +67,7 @@ class MaterialRequisitionExcelWarehouseAuthorizationTests(unittest.TestCase):
             item_detail="Authorization test material",
             status="active",
         )
-        self.db.add_all([self.tripoli, self.misurata, self.product])
+        self.db.add_all([self.tripoli, self.misurata, self.freezone, self.damage, self.product])
         self.db.flush()
         self.db.add_all([
             StockBalance(program="FTTH", warehouse_id=self.tripoli.id, product_id=self.product.id, quantity=10),
@@ -178,14 +185,74 @@ class MaterialRequisitionExcelWarehouseAuthorizationTests(unittest.TestCase):
             1,
         )
 
-    def test_warehouse_manager_request_permission_is_single_ran_only(self):
+    def test_warehouse_manager_request_permission_works_for_ftth_when_enabled(self):
         user = SimpleNamespace(role="Warehouse Manager", can_request_materials=True)
         request = SimpleNamespace(state=SimpleNamespace(current_user=user, session_program="SINGLE_RAN"))
 
         self.assertIs(main.require_material_request_access(request, "SINGLE_RAN"), user)
+        request.state.session_program = "FTTH"
+        self.assertIs(main.require_material_request_access(request, "FTTH"), user)
+        self.assertTrue(main.can_manager_view_own_requisitions(user, "FTTH"))
+        self.assertTrue(main.session_user_payload(
+            SimpleNamespace(
+                id=1, program="FTTH", username="A.Gallay", name="A.Gallay",
+                role="Warehouse Manager", warehouse_name="All Warehouses",
+                area_builder_access=False, can_request_materials=True,
+            ),
+            "FTTH",
+        )["can_request_materials"])
+
+    def test_warehouse_manager_request_permission_still_requires_matching_session_program(self):
+        user = SimpleNamespace(role="Warehouse Manager", can_request_materials=True)
+        request = SimpleNamespace(state=SimpleNamespace(current_user=user, session_program="SINGLE_RAN"))
+
         with self.assertRaises(HTTPException) as raised:
             main.require_material_request_access(request, "FTTH")
         self.assertEqual(raised.exception.status_code, 403)
+
+    def test_all_warehouses_scope_covers_regular_warehouses_but_not_virtual_damage(self):
+        user = SimpleNamespace(
+            role="Warehouse Manager", warehouse_name="All Warehouses",
+            username="A.Gallay", name="A.Gallay",
+        )
+        request = SimpleNamespace(state=SimpleNamespace(current_user=user, session_program="FTTH"))
+
+        allowed_ids = main.allowed_warehouse_ids(request, self.db, "FTTH")
+        expected_ids = [
+            row.id
+            for row in self.db.query(Warehouse).filter(
+                Warehouse.program == "FTTH",
+                (Warehouse.status.is_(None) | (Warehouse.status != main.VIRTUAL_DAMAGE_WAREHOUSE_STATUS)),
+            )
+        ]
+
+        self.assertCountEqual(allowed_ids, expected_ids)
+        self.assertTrue(main.user_can_access_warehouse(user, self.tripoli))
+        self.assertTrue(main.user_can_access_warehouse(user, self.misurata))
+        self.assertTrue(main.user_can_access_warehouse(user, self.freezone))
+        self.assertFalse(main.user_can_access_warehouse(user, self.damage))
+        self.assertFalse(main.warehouse_scope_matches("All Warehouses", self.damage.name))
+
+    def test_all_warehouses_notification_scope_is_limited_to_the_request_program(self):
+        self.db.add_all([
+            AppUser(
+                program="FTTH", username=f"ftth-{self.test_key}", name="FTTH manager",
+                role="Warehouse Manager", email="ftth@example.com", warehouse_name="All Warehouses",
+                password_hash="test", status="active",
+            ),
+            AppUser(
+                program="SINGLE_RAN", username=f"sr-{self.test_key}", name="SR manager",
+                role="Warehouse Manager", email="sr@example.com", warehouse_name="All Warehouses",
+                password_hash="test", status="active",
+            ),
+        ])
+        self.db.commit()
+
+        recipients = main.active_user_emails(
+            self.db, "warehouse manager", [self.tripoli.name], program="FTTH"
+        )
+
+        self.assertEqual(recipients, ["ftth@example.com"])
 
     def test_unflagged_warehouse_manager_cannot_create_mr(self):
         user = SimpleNamespace(role="Warehouse Manager", can_request_materials=False)
