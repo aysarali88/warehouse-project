@@ -37,7 +37,7 @@ vm.runInContext([
 ].join('\n'), context);
 
 const sourceRows = [
-  { Area: 'Mansoura', Date: '2026-12-01', status: 'Done', item: 'Cable', 'material type': 'Single-Core Distribution Cable_100m', actual: 2 },
+  { Area: 'Mansoura', Date: '2026-12-01', status: 'Done', item: 'Cable', 'material type': 'Single-Core Distribution Cable_100.0m', actual: 2 },
   { Area: 'Al-Mansoura', Date: '2026-12-02', status: 'Completed', item: 'Cable', 'material type': 'Single-Core Distribution Cable_100m', actual: 3 },
   { Area: 'Mansoura', Date: '2026-12-01', status: 'Done', item: 'Sub Box', 'material type': 'SUB BOX', actual: 4 },
   { Area: 'Al-Mansoura', Date: '2026-12-02', status: 'Installed', item: 'Sub Box', 'material type': 'SUB BOX', actual: 5 },
@@ -57,6 +57,16 @@ test('Area PDF merges Mansoura aliases and adds their quantities', () => {
   assert.ok(boxes);
   assert.equal(cable.values[0], 5);
   assert.equal(boxes.values[0], 9);
+});
+
+test('decimal cable lengths normalize to the matching whole-meter cable label', () => {
+  const values = JSON.parse(vm.runInContext(`JSON.stringify({distribution:canonicalAreaPdfMaterial('Single-Core Distribution Cable_100.0m'),distributionWhole:canonicalAreaPdfMaterial('Single-Core Distribution Cable_100m'),fourCore:canonicalAreaPdfMaterial('coreCable_80.0m-4'),fourCoreWhole:canonicalAreaPdfMaterial('coreCable_80m-4'),length:rolloutCableLengthFromText('Cable_150.0m')})`, context));
+
+  assert.equal(values.distribution, 'Single-Core Distribution Cable_100m');
+  assert.equal(values.distribution, values.distributionWhole);
+  assert.equal(values.fourCore, '4-coreCable_80m');
+  assert.equal(values.fourCore, values.fourCoreWhole);
+  assert.equal(values.length, 150);
 });
 
 test('All Areas counts the same XBOX label once per area, not once globally', () => {
