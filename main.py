@@ -4318,6 +4318,7 @@ FIBER_MAP_MANAGER_LINE_CANDIDATES = {
 FIBER_MAP_MANAGER_DYNAMIC_LINE_AREAS = {
     fiber_map_manager_area_key("Mansoura"),
     fiber_map_manager_area_key("Noufline"),
+    fiber_map_manager_area_key("Aldahmani"),
     "aldhelstreet",
 }
 

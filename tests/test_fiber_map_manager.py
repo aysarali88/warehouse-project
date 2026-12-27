@@ -1106,6 +1106,65 @@ class FiberMapManagerTests(unittest.TestCase):
             for row in updated["active"]
         ))
 
+    def test_aldahmani_missing_lines_can_be_enabled_for_existing_hubs(self):
+        boxes = []
+        for line in (1, 3):
+            boxes.append({
+                "Area": "Aldahmani",
+                "Zone": "Aldahmani",
+                "City": "Tripoli",
+                "Related to XBOX": "X1",
+                "XBOX": "X-BOX01",
+                "Part": "X1-Part01",
+                "Hub": "H3",
+                "Line": line,
+                "Splitter": 1,
+                "Box code": f"H3-L{line}-S1",
+                "Box type": "SUB BOX",
+                "Real length m": "",
+                "Cable length m": 50,
+                "Material type": "Single-Core Distribution Cable_50m",
+                "dB": "",
+            })
+        self.db.add(main.FiberMapArea(
+            program="FTTH",
+            area="Aldahmani",
+            city="Tripoli",
+            start_date="",
+            end_date="",
+            target_users=0,
+            design_data=json.dumps({"boxes": boxes, "routes": []}),
+            created_by="test",
+        ))
+        self.db.commit()
+
+        area = next(row for row in main.fiber_map_manager_options(self.db, "FTTH")["areas"] if row["name"] == "Aldahmani")
+        candidates = {(row["xbox"], row["hub"], row["line"]) for row in area["line_candidates"]}
+        self.assertEqual(candidates, {("X1", "H3", "L2"), ("X1", "H3", "L4")})
+        self.assertTrue(main.fiber_map_manager_can_add_empty_line("Aldahmani", "X1", "H3", "L4"))
+
+        with self.assertRaises(HTTPException) as unknown_hub:
+            main.fiber_map_manager_toggle_line(main.FiberMapLineToggleIn(
+                area=area["name"], xbox="X1", hub="H99", line="L4", expected_revision=area["revision"],
+            ), self.request, self.db)
+        self.assertEqual(unknown_hub.exception.status_code, 400)
+
+        result = main.fiber_map_manager_toggle_line(main.FiberMapLineToggleIn(
+            area=area["name"], xbox="X1", hub="H3", line="L4", expected_revision=area["revision"],
+        ), self.request, self.db)
+        self.assertTrue(result["changed"])
+
+        updated = next(row for row in main.fiber_map_manager_options(self.db, "FTTH")["areas"] if row["name"] == "Aldahmani")
+        enabled = next(
+            row for row in updated["line_candidates"]
+            if row["xbox"] == "X1" and row["hub"] == "H3" and row["line"] == "L4"
+        )
+        self.assertTrue(enabled["enabled"])
+        self.assertIn("L4", next(
+            row for row in next(row for row in updated["topology"] if row["xbox"] == "X1")["hubs"]
+            if row["hub"] == "H3"
+        )["lines"])
+
 
 if __name__ == "__main__":
     unittest.main()
