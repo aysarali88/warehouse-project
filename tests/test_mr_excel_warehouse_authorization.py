@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from openpyxl import Workbook
@@ -23,6 +24,7 @@ import main
 from database import SessionLocal
 from models import (
     AppUser,
+    AuditLog,
     IssueOrder,
     MaterialRequisition,
     Product,
@@ -270,6 +272,87 @@ class MaterialRequisitionExcelWarehouseAuthorizationTests(unittest.TestCase):
         self.assertTrue(main.user_can_view_requisition(own_pending, "Tripoli", "Warehouse Manager", "A.Gallay", True))
         self.assertFalse(main.user_can_view_requisition(another_pending, "Tripoli", "Warehouse Manager", "A.Gallay", True))
         self.assertTrue(main.user_can_view_requisition(approved_for_warehouse, "Tripoli", "Warehouse Manager", "A.Gallay", False))
+
+    def test_warehouse_manager_can_return_approved_mr_for_edit_in_own_warehouse(self):
+        row = MaterialRequisition(
+            program="FTTH",
+            order_number=f"MR-RETURN-{self.test_key}",
+            warehouse_id=self.tripoli.id,
+            requester_name="Request user",
+            created_by="Request user",
+            status="approved",
+        )
+        self.db.add(row)
+        self.db.commit()
+
+        with patch.object(main, "notify_mr_returned_for_edit"):
+            result = main.return_material_requisition_for_edit(
+                row.id,
+                main.MaterialRequisitionActionIn(program="FTTH", comment="Correct quantities"),
+                self.request,
+                self.db,
+            )
+
+        self.assertEqual(result["requisition"]["status"], "returned_for_edit")
+        self.assertEqual(result["requisition"]["return_reason"], "Correct quantities")
+        self.assertEqual(
+            self.db.query(StockBalance).filter_by(warehouse_id=self.tripoli.id, product_id=self.product.id).one().quantity,
+            10,
+        )
+        self.assertEqual(self.db.query(StockMovement).count(), 0)
+        self.assertEqual(
+            self.db.query(AuditLog).filter_by(action="return_material_requisition_for_edit").count(),
+            1,
+        )
+
+    def test_warehouse_manager_cannot_return_approved_mr_from_another_warehouse(self):
+        row = MaterialRequisition(
+            program="FTTH",
+            order_number=f"MR-RETURN-OUTSIDE-{self.test_key}",
+            warehouse_id=self.misurata.id,
+            requester_name="Request user",
+            created_by="Request user",
+            status="approved",
+        )
+        self.db.add(row)
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as raised:
+            main.return_material_requisition_for_edit(
+                row.id,
+                main.MaterialRequisitionActionIn(program="FTTH", comment="Correct quantities"),
+                self.request,
+                self.db,
+            )
+
+        self.assertEqual(raised.exception.status_code, 403)
+        self.db.refresh(row)
+        self.assertEqual(row.status, "approved")
+        self.assertEqual(self.db.query(AuditLog).filter_by(action="return_material_requisition_for_edit").count(), 0)
+
+    def test_warehouse_manager_cannot_return_mr_pending_approval(self):
+        row = MaterialRequisition(
+            program="FTTH",
+            order_number=f"MR-RETURN-PENDING-{self.test_key}",
+            warehouse_id=self.tripoli.id,
+            requester_name="Request user",
+            created_by="Request user",
+            status="pending_approval",
+        )
+        self.db.add(row)
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as raised:
+            main.return_material_requisition_for_edit(
+                row.id,
+                main.MaterialRequisitionActionIn(program="FTTH", comment="Correct quantities"),
+                self.request,
+                self.db,
+            )
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.db.refresh(row)
+        self.assertEqual(row.status, "pending_approval")
 
 
 if __name__ == "__main__":
