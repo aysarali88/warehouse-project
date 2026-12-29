@@ -398,6 +398,7 @@ def decide_transfer_approval(db, transfer_id: int, program: str, *, user_id: int
     approval.decided_by_user_id = int(user_id)
     approval.decided_at = now
     approval.decision_note = _clean_text(note, 1000, "Decision note", required=decision_value == "rejected")
+    db.flush([approval])
     if decision_value == "approved":
         _require_transfer_sites_enabled(db, row)
         row.status = "approved"
