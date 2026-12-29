@@ -21,6 +21,7 @@ PREVIOUS_VERSIONS = (
 LATER_VERSIONS = (
     "site-inventory-negative-opening-v1",
     "site-inventory-transfer-approval-v1",
+    "site-inventory-transfer-reject-v1",
 )
 
 

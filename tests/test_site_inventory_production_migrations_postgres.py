@@ -222,6 +222,7 @@ class ProductionLayoutMigrationPostgreSQLTests(unittest.TestCase):
             "site-inventory-site-activation-v1",
             "site-inventory-negative-opening-v1",
             "site-inventory-transfer-approval-v1",
+            "site-inventory-transfer-reject-v1",
         }.issubset(versions))
         approval_columns = {column["name"] for column in inspector.get_columns(
             "site_transfer_approvals", schema=self.schema,

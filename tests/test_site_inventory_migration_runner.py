@@ -9,6 +9,8 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from migrations.site_inventory_transfer_approval import PREVIOUS_VERSIONS, migrate as migrate_transfer_approval
+from migrations.site_inventory_transfer_reject import PREVIOUS_VERSIONS as TRANSFER_REJECT_PREVIOUS_VERSIONS
+from migrations.site_inventory_transfer_reject import VERSION as TRANSFER_REJECT_VERSION, migrate as migrate_transfer_reject
 from models import AppUser, Site, SiteTransfer
 
 from migrations.run_site_inventory_production import (
@@ -36,6 +38,63 @@ def production_url(*, host=None, username=None, database="postgres", port=5432):
 
 
 class ProductionMigrationRunnerTests(unittest.TestCase):
+    def test_transfer_reject_migration_allows_only_rejected_draft_cancellation(self):
+        test_engine = create_engine("sqlite://")
+        try:
+            with test_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "CREATE TABLE site_inventory_schema_versions ("
+                    "version VARCHAR(100) PRIMARY KEY, applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE site_transfers (id INTEGER PRIMARY KEY, program VARCHAR(32), status VARCHAR(24))"
+                )
+                connection.exec_driver_sql(
+                    "CREATE TABLE site_transfer_approvals (program VARCHAR(32), transfer_id INTEGER, status VARCHAR(16))"
+                )
+                for version in TRANSFER_REJECT_PREVIOUS_VERSIONS:
+                    connection.execute(text(
+                        "INSERT INTO site_inventory_schema_versions (version) VALUES (:version)"
+                    ), {"version": version})
+
+            first = migrate_transfer_reject(test_engine)
+            second = migrate_transfer_reject(test_engine)
+            self.assertFalse(first["already_applied"])
+            self.assertTrue(second["already_applied"])
+
+            with test_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "INSERT INTO site_transfers (id, program, status) VALUES "
+                    "(1, 'FTTH', 'draft'), (2, 'FTTH', 'draft'), (3, 'FTTH', 'draft')"
+                )
+                connection.exec_driver_sql(
+                    "INSERT INTO site_transfer_approvals (program, transfer_id, status) VALUES "
+                    "('FTTH', 1, 'pending'), ('FTTH', 2, 'pending'), ('FTTH', 3, 'pending')"
+                )
+
+            with self.assertRaises(IntegrityError):
+                with test_engine.begin() as connection:
+                    connection.exec_driver_sql("UPDATE site_transfers SET status='cancelled' WHERE id=1")
+
+            with test_engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "UPDATE site_transfer_approvals SET status='rejected' WHERE transfer_id=2"
+                )
+                connection.exec_driver_sql("UPDATE site_transfers SET status='cancelled' WHERE id=2")
+                connection.exec_driver_sql("UPDATE site_transfers SET status='approved' WHERE id=3")
+
+            with test_engine.connect() as connection:
+                versions = connection.execute(text(
+                    "SELECT version FROM site_inventory_schema_versions WHERE version=:version"
+                ), {"version": TRANSFER_REJECT_VERSION}).scalars().all()
+                states = connection.execute(text(
+                    "SELECT id, status FROM site_transfers ORDER BY id"
+                )).all()
+            self.assertEqual(versions, [TRANSFER_REJECT_VERSION])
+            self.assertEqual(states, [(1, "draft"), (2, "cancelled"), (3, "approved")])
+        finally:
+            test_engine.dispose()
+
     def test_transfer_approval_migration_is_additive_idempotent_and_append_only_on_sqlite(self):
         test_engine = create_engine("sqlite://")
         try:
