@@ -261,13 +261,26 @@ class SiteTransferTests(unittest.TestCase):
                         actor="Regional Manager", decision="rejected",
                     )
             self.assertEqual(missing_note.exception.status_code, 400)
-        with SessionLocal() as db:
-            with db.begin():
-                row = transfers.decide_transfer_approval(
-                    db, transfer_id, "FTTH", user_id=self.manager_user_id,
-                    actor="Regional Manager", decision="rejected", note="Incorrect destination stock",
-                )
-                self.assertEqual(row.status, "cancelled")
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                "CREATE TRIGGER tr_test_rejected_draft_cancel "
+                "BEFORE UPDATE OF status ON site_transfers "
+                "WHEN OLD.status='draft' AND NEW.status='cancelled' AND NOT EXISTS ("
+                "SELECT 1 FROM site_transfer_approvals a WHERE a.program=NEW.program "
+                "AND a.transfer_id=NEW.id AND a.status='rejected') "
+                "BEGIN SELECT RAISE(ABORT, 'rejection must be recorded before cancellation'); END"
+            )
+        try:
+            with SessionLocal() as db:
+                with db.begin():
+                    row = transfers.decide_transfer_approval(
+                        db, transfer_id, "FTTH", user_id=self.manager_user_id,
+                        actor="Regional Manager", decision="rejected", note="Incorrect destination stock",
+                    )
+                    self.assertEqual(row.status, "cancelled")
+        finally:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("DROP TRIGGER IF EXISTS tr_test_rejected_draft_cancel")
         with SessionLocal() as db:
             approval = db.query(SiteTransferApproval).filter_by(transfer_id=transfer_id).one()
             self.assertEqual(approval.status, "rejected")
