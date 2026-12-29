@@ -25,6 +25,7 @@ from migrations.site_inventory_negative_opening import LEGACY_CHECKS
 from migrations.site_inventory_negative_opening import VERSION as NEGATIVE_OPENING_VERSION, _legacy_checks, migrate as migrate_negative_opening
 from migrations.site_inventory_transfer_approval import TABLE as TRANSFER_APPROVAL_TABLE
 from migrations.site_inventory_transfer_approval import VERSION as TRANSFER_APPROVAL_VERSION, migrate as migrate_transfer_approval
+from migrations.site_inventory_transfer_reject import VERSION as TRANSFER_REJECT_VERSION, migrate as migrate_transfer_reject
 from migrations.site_inventory_migration_utils import qualified, validate_model_table
 
 
@@ -32,7 +33,7 @@ PRODUCTION_PROJECT_REF = "ndhccmrxpujpqhyewoac"
 WAREHOUSE_TEST_PROJECT_REF = "kdzhcizesmjseadwegvd"
 MIGRATION_ORDER = (
     FOUNDATION_VERSION, ROLLOUT_VERSION, TRANSFERS_VERSION, SITE_ACTIVATION_VERSION,
-    NEGATIVE_OPENING_VERSION, TRANSFER_APPROVAL_VERSION,
+    NEGATIVE_OPENING_VERSION, TRANSFER_APPROVAL_VERSION, TRANSFER_REJECT_VERSION,
 )
 MIGRATION_SPECS = (
     (FOUNDATION_VERSION, migrate_foundation),
@@ -41,6 +42,7 @@ MIGRATION_SPECS = (
     (SITE_ACTIVATION_VERSION, migrate_site_activation),
     (NEGATIVE_OPENING_VERSION, migrate_negative_opening),
     (TRANSFER_APPROVAL_VERSION, migrate_transfer_approval),
+    (TRANSFER_REJECT_VERSION, migrate_transfer_reject),
 )
 FOUNDATION_TABLE_SET = frozenset(FOUNDATION_TABLES)
 TRANSFER_TABLE_SET = frozenset(TRANSFER_TABLES)

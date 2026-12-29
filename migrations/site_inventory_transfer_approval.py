@@ -20,6 +20,7 @@ PREVIOUS_VERSIONS = (
     "site-inventory-site-activation-v1",
     "site-inventory-negative-opening-v1",
 )
+LATER_VERSIONS = ("site-inventory-transfer-reject-v1",)
 TABLE = "site_transfer_approvals"
 
 
@@ -112,8 +113,12 @@ def migrate(bind, schema: str | None = None) -> dict:
                 versions_table = qualified(connection, schema_name, "site_inventory_schema_versions")
                 recorded = set(connection.execute(text(f"SELECT version FROM {versions_table}")).scalars())
                 already_applied = version_applied(connection, schema_name, VERSION)
-                expected = set(PREVIOUS_VERSIONS) | ({VERSION} if already_applied else set())
-                if recorded != expected:
+                expected_before = set(PREVIOUS_VERSIONS)
+                allowed = ({
+                    frozenset(expected_before | {VERSION} | set(LATER_VERSIONS[:count]))
+                    for count in range(len(LATER_VERSIONS) + 1)
+                } if already_applied else {frozenset(expected_before)})
+                if frozenset(recorded) not in allowed:
                     raise RuntimeError("Transfer approval migration requires all prior Site Inventory migrations")
                 target_exists = inspect(connection).has_table(TABLE, schema=schema_name)
                 if already_applied:
@@ -143,8 +148,12 @@ def migrate(bind, schema: str | None = None) -> dict:
                 already_applied = connection.execute(text(
                     "SELECT 1 FROM site_inventory_schema_versions WHERE version=:version"
                 ), {"version": VERSION}).first() is not None
-                expected = set(PREVIOUS_VERSIONS) | ({VERSION} if already_applied else set())
-                if recorded != expected:
+                expected_before = set(PREVIOUS_VERSIONS)
+                allowed = ({
+                    frozenset(expected_before | {VERSION} | set(LATER_VERSIONS[:count]))
+                    for count in range(len(LATER_VERSIONS) + 1)
+                } if already_applied else {frozenset(expected_before)})
+                if frozenset(recorded) not in allowed:
                     raise RuntimeError("Transfer approval migration requires all prior Site Inventory migrations")
                 target_exists = inspector.has_table(TABLE)
                 if already_applied:
