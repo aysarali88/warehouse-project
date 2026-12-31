@@ -13,6 +13,16 @@ function sourceBetween(startMarker, endMarker) {
   return html.slice(start, end);
 }
 
+test('Rollout KPI renderer defines its Awlad-specific cable flag before using it', () => {
+  const renderSource = sourceBetween(
+    'function renderRolloutDailyProgress(){',
+    '\nfunction visibleScanLogs()'
+  );
+  const flag = renderSource.indexOf("const isAwladDashboard=canonicalRolloutArea(rolloutDashboardFilters.area)==='awladbaeoo';");
+  assert.notEqual(flag, -1);
+  assert.ok(flag < renderSource.indexOf('isAwladDashboard?'));
+});
+
 function mapLoaderContext(api) {
   const context = vm.createContext({
     api,

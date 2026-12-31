@@ -3688,6 +3688,7 @@ function renderRolloutCityOverview(){
 }
 function renderRolloutDailyProgress(){
 const rows=rolloutDashboardRows(wh.rolloutDailyProgress||[]);
+const isAwladDashboard=canonicalRolloutArea(rolloutDashboardFilters.area)==='awladbaeoo';
 if(!warehouseFiberReference||warehouseFiberReferencePromise){
   if(!warehouseFiberReferenceError&&!warehouseFiberReferencePromise)void ensureRolloutDashboardDesignReference();
   const table=document.getElementById('rolloutDailyKpi');
