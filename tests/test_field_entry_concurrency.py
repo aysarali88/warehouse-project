@@ -1320,6 +1320,51 @@ class FieldEntryConcurrencyTests(unittest.TestCase):
         self.assertLess(result["metrics"]["estimated_payload_bytes"], full_payload_bytes)
         db.close()
 
+    def test_rollout_dashboard_summary_classifies_rdp_12977_as_tripoli_without_mutating_record(self):
+        db = SessionLocal()
+        db.query(RolloutRecord).delete()
+        db.add_all([
+            RolloutRecord(
+                record_id="RDP-12977",
+                date="2026-12-15",
+                city="",
+                area="Noufline",
+                item="Cable",
+                material_type="Single-Core Distribution Cable_80m",
+                status="Done",
+                related_to_xbox="X6",
+                cable_code="H3-L3-S2",
+                actual=1,
+            ),
+            RolloutRecord(
+                record_id="RDP-OTHER-EMPTY-CITY",
+                date="2026-12-15",
+                city="",
+                area="Noufline",
+                item="Cable",
+                material_type="Single-Core Distribution Cable_80m",
+                status="Done",
+                related_to_xbox="X6",
+                cable_code="H3-L3-S3",
+                actual=1,
+            ),
+        ])
+        db.commit()
+        request = SimpleNamespace(
+            state=SimpleNamespace(
+                current_user=SimpleNamespace(role="Admin", name="Admin", username="admin", warehouse_name=""),
+                program="FTTH",
+            )
+        )
+
+        result = main.rollout_dashboard_summary(request, program="FTTH", db=db)
+
+        by_code = {row["cable code"]: row for row in result["records"]}
+        self.assertEqual(by_code["H3-L3-S2"]["city"], "Tripoli")
+        self.assertEqual(by_code["H3-L3-S3"]["city"], "")
+        self.assertEqual(db.query(RolloutRecord).filter_by(record_id="RDP-12977").one().city, "")
+        db.close()
+
     def test_rollout_report_summary_preserves_report_inputs_without_full_records(self):
         db = SessionLocal()
         db.query(RolloutRecord).delete()
