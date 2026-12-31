@@ -6731,7 +6731,7 @@ def rollout_dashboard_summary(request: Request, program: str = DEFAULT_PROGRAM, 
             RolloutRecord.cable_code,
             RolloutRecord.box_code,
         )
-        .order_by(RolloutRecord.date.asc(), RolloutRecord.city.asc(), RolloutRecord.area.asc())
+        .order_by(RolloutRecord.date.asc(), dashboard_city.asc(), RolloutRecord.area.asc())
         .all()
     )
     records = [
