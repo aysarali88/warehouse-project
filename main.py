@@ -6700,10 +6700,14 @@ def rollout_dashboard_summary(request: Request, program: str = DEFAULT_PROGRAM, 
     if is_single_ran(program):
         return {"success": True, "source": "disabled", "count": 0, "records": [], "summary_only": True}
 
+    dashboard_city = case(
+        (RolloutRecord.record_id == "RDP-12977", "Tripoli"),
+        else_=RolloutRecord.city,
+    ).label("city")
     grouped_rows = (
         db.query(
             RolloutRecord.date.label("date"),
-            RolloutRecord.city.label("city"),
+            dashboard_city,
             RolloutRecord.area.label("area"),
             RolloutRecord.item.label("item"),
             RolloutRecord.material_type.label("material_type"),
@@ -6717,7 +6721,7 @@ def rollout_dashboard_summary(request: Request, program: str = DEFAULT_PROGRAM, 
         )
         .group_by(
             RolloutRecord.date,
-            RolloutRecord.city,
+            dashboard_city,
             RolloutRecord.area,
             RolloutRecord.item,
             RolloutRecord.material_type,

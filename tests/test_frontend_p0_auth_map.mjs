@@ -21,6 +21,7 @@ function mapLoaderContext(api) {
     renderRolloutDailyProgress() {},
     renderRolloutCityOverview() {},
     renderRolloutMapPanel() {},
+    rolloutRefreshBusy: false,
     setTimeout(callback) { callback(); return 1; },
     warehouseFiberReference: null,
     warehouseFiberReferenceLoading: false,
@@ -99,6 +100,41 @@ test('manual map retry succeeds after an earlier failure', async () => {
   const result = await vm.runInContext('retryRolloutDashboardDesignReference()', context);
   assert.equal(calls, 2);
   assert.equal(result.revision, 'r3');
+});
+
+function rolloutKpiRefreshContext(referenceResult) {
+  const calls = [];
+  const context = vm.createContext({
+    api: async path => { calls.push(`summary:${path}`); return { records: [], count: 0 }; },
+    applyRolloutResponse() { calls.push('apply'); },
+    document: { querySelector: () => null },
+    ensureRolloutDashboardDesignReference: async force => { calls.push(`reference:${force}`); return referenceResult; },
+    isSingleRan: () => false,
+    renderRolloutDailyProgress() { calls.push('render'); },
+    rolloutRefreshBusy: false,
+    setRolloutRefreshState() {},
+    toast() {},
+    wh: { rolloutDailyProgress: [], rolloutDashboardSummaryOnly: false },
+  });
+  vm.runInContext(sourceBetween(
+    'async function refreshRolloutDailyProgress(showToast=true,forceRefresh=showToast,forceMapReference=false){',
+    '\nasync function ensureRolloutUsage('
+  ), context);
+  return { context, calls };
+}
+
+test('rollout KPI summary waits for map reference and does not fetch after a map failure', async () => {
+  const { context, calls } = rolloutKpiRefreshContext(null);
+  await vm.runInContext('refreshRolloutDailyProgress(false, false)', context);
+  assert.deepEqual(calls, ['reference:false', 'render']);
+});
+
+test('rollout KPI summary fetch starts only after map reference is ready', async () => {
+  const { context, calls } = rolloutKpiRefreshContext({ boxes: [], routes: [] });
+  await vm.runInContext('refreshRolloutDailyProgress(false, true, true)', context);
+  assert.equal(calls[0], 'reference:true');
+  assert.match(calls[1], /^summary:\/api\/warehouse\/rollout-dashboard-summary\?refresh=\d+$/);
+  assert.equal(calls[2], 'apply');
 });
 
 function authContext(fetchImpl, session = { id: 1 }) {
