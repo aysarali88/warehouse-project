@@ -483,8 +483,9 @@ async def require_program_scope(request: Request, call_next):
         return await call_next(request)
 
     is_login = path == "/api/auth/login"
+    is_service_integration = path == "/api/integrations/odn-rollout"
     token = request.cookies.get(SESSION_COOKIE_NAME, "")
-    if not is_login:
+    if not is_login and not is_service_integration:
         if not token:
             return JSONResponse({"detail": "Authentication required"}, status_code=401)
         session_data = None
@@ -6691,6 +6692,124 @@ def rollout_operations_summary(request: Request, program: str = DEFAULT_PROGRAM,
         "summary_rows": len(records),
         "records": records,
     }
+
+
+@app.get("/api/integrations/odn-rollout")
+def odn_rollout_readonly(
+    request: Request,
+    scope: str = "areas",
+    city: str = "",
+    district: str = "",
+    offset: int = 0,
+    limit: int = 1000,
+):
+    """Minimal read-only Rollout feed for ODN Scan Tracker, protected by a service token."""
+    expected_token = os.getenv("ODN_ROLLOUT_READONLY_API_TOKEN", "").strip()
+    if len(expected_token) < 32 or not expected_token.isascii():
+        raise HTTPException(status_code=503, detail="ODN Rollout integration is not configured")
+    supplied_token = request.headers.get("x-odn-read-token", "")
+    if not supplied_token or not supplied_token.isascii() or not secrets.compare_digest(supplied_token, expected_token):
+        raise HTTPException(status_code=401, detail="Invalid integration credentials")
+
+    if scope not in {"areas", "region"}:
+        raise HTTPException(status_code=400, detail="scope must be areas or region")
+    if scope == "region" and (not city.strip() or not district.strip()):
+        raise HTTPException(status_code=400, detail="city and district are required for region scope")
+    if offset < 0 or limit < 1 or limit > 1000:
+        raise HTTPException(status_code=400, detail="offset must be non-negative and limit must be between 1 and 1000")
+
+    db = get_sessionmaker(DEFAULT_PROGRAM)()
+    try:
+        item_key = func.lower(func.trim(func.coalesce(RolloutRecord.item, "")))
+        box_item = item_key.in_(("hub", "hubbox", "hub box", "subbox", "sub box", "endbox", "end box"))
+        cable_item = item_key == "cable"
+
+        if scope == "areas":
+            rows = (
+                db.query(
+                    RolloutRecord.city.label("city"),
+                    RolloutRecord.area.label("district"),
+                    func.sum(case((box_item, 1), else_=0)).label("box_count"),
+                    func.sum(case((cable_item, 1), else_=0)).label("cable_count"),
+                )
+                .filter(
+                    func.trim(func.coalesce(RolloutRecord.city, "")) != "",
+                    func.trim(func.coalesce(RolloutRecord.area, "")) != "",
+                )
+                .group_by(RolloutRecord.city, RolloutRecord.area)
+                .order_by(RolloutRecord.city.asc(), RolloutRecord.area.asc())
+                .all()
+            )
+            areas = [
+                {
+                    "city": row.city,
+                    "district": row.district,
+                    "boxCount": int(row.box_count or 0),
+                    "cableCount": int(row.cable_count or 0),
+                }
+                for row in rows
+            ]
+            return JSONResponse(
+                {"success": True, "areas": areas, "updatedAt": datetime.now(timezone.utc).isoformat()},
+                headers={"Cache-Control": "no-store"},
+            )
+
+        city_value = city.strip()
+        district_value = district.strip()
+        region_filter = (
+            func.lower(func.trim(func.coalesce(RolloutRecord.city, ""))) == city_value.lower(),
+            func.lower(func.trim(func.coalesce(RolloutRecord.area, ""))) == district_value.lower(),
+        )
+        query = db.query(RolloutRecord).filter(*region_filter)
+        count = query.count()
+        rows = (
+            query.order_by(RolloutRecord.id.asc())
+            .offset(offset)
+            .limit(limit)
+            .with_entities(
+                RolloutRecord.id,
+                RolloutRecord.record_id,
+                RolloutRecord.city,
+                RolloutRecord.area,
+                RolloutRecord.item,
+                RolloutRecord.material_type,
+                RolloutRecord.related_to_xbox,
+                RolloutRecord.box_code,
+                RolloutRecord.cable_code,
+                RolloutRecord.cable_route,
+                RolloutRecord.scan,
+            )
+            .all()
+        )
+        records = [
+            {
+                "ID": row.record_id or str(row.id),
+                "city": row.city or "",
+                "Area": row.area or "",
+                "item": row.item or "",
+                "material type": normalize_rollout_cable_material_type(row.material_type),
+                "Related to XBOX": row.related_to_xbox or "",
+                "box code": row.box_code or "",
+                "cable code": row.cable_code or "",
+                "Cable route": row.cable_route or "",
+                "scan": row.scan or "",
+            }
+            for row in rows
+        ]
+        return JSONResponse(
+            {
+                "success": True,
+                "records": records,
+                "count": count,
+                "offset": offset,
+                "limit": limit,
+                "hasMore": offset + len(records) < count,
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+    finally:
+        db.close()
 
 
 @app.get("/api/warehouse/rollout-dashboard-summary")

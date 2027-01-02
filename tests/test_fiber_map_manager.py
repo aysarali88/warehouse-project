@@ -1,3 +1,4 @@
+import asyncio
 import os
 import json
 import tempfile
@@ -625,6 +626,83 @@ class FiberMapManagerTests(unittest.TestCase):
         legacy_record = main.RolloutRecord(record_id="RDP-FORMAT-OLD", material_type="Single-Core Distribution Cable_100.0m")
         self.assertEqual(main.row_to_record(legacy_record)["material type"], "Single-Core Distribution Cable_100m")
         self.assertEqual(legacy_record.material_type, "Single-Core Distribution Cable_100.0m")
+
+    def test_odn_rollout_readonly_api_requires_token_and_pages_one_selected_region(self):
+        previous_token = os.environ.get("ODN_ROLLOUT_READONLY_API_TOKEN")
+        test_token = "local-test-only-token-long-enough-32-chars"
+        os.environ["ODN_ROLLOUT_READONLY_API_TOKEN"] = test_token
+        city = "ODN Integration Test City"
+        district = "ODN Integration Test District"
+        self.db.add_all([
+            main.RolloutRecord(record_id="odn-test-box", city=city, area=district, item="HUB Box", related_to_xbox="X1", box_code="H1"),
+            main.RolloutRecord(record_id="odn-test-cable", city=city, area=district, item="Cable", related_to_xbox="X1", cable_code="X1-H1-H2", material_type="4-Core MPO 100m"),
+            main.RolloutRecord(record_id="odn-test-other-area", city=city, area="Different District", item="HUB Box", related_to_xbox="X1", box_code="H9"),
+        ])
+        self.db.commit()
+
+        def request_with_token(token):
+            headers = [] if token is None else [(b"x-odn-read-token", token.encode("utf-8"))]
+            return Request({"type": "http", "method": "GET", "headers": headers, "query_string": b""})
+
+        try:
+            with self.assertRaises(HTTPException) as unauthorized:
+                main.odn_rollout_readonly(request_with_token("wrong-token"), scope="areas")
+            self.assertEqual(unauthorized.exception.status_code, 401)
+
+            areas_response = main.odn_rollout_readonly(request_with_token(test_token), scope="areas")
+            self.assertEqual(areas_response.headers["cache-control"], "no-store")
+            areas = json.loads(areas_response.body)
+            area = next(row for row in areas["areas"] if row["city"] == city and row["district"] == district)
+            self.assertEqual(area["boxCount"], 1)
+            self.assertEqual(area["cableCount"], 1)
+
+            page_response = main.odn_rollout_readonly(
+                request_with_token(test_token),
+                scope="region", city=city, district=district, offset=0, limit=1,
+            )
+            page = json.loads(page_response.body)
+            self.assertEqual(page["count"], 2)
+            self.assertEqual(len(page["records"]), 1)
+            self.assertTrue(page["hasMore"])
+            self.assertEqual(page["records"][0]["Area"], district)
+
+            async def send_request(token):
+                headers = [(b"host", b"testserver")]
+                if token is not None:
+                    headers.append((b"x-odn-read-token", token.encode("utf-8")))
+                scope = {
+                    "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                    "method": "GET", "scheme": "http", "path": "/api/integrations/odn-rollout",
+                    "raw_path": b"/api/integrations/odn-rollout", "query_string": b"scope=areas",
+                    "headers": headers, "client": ("127.0.0.1", 12345), "server": ("testserver", 80),
+                }
+                messages = []
+
+                async def receive():
+                    return {"type": "http.request", "body": b"", "more_body": False}
+
+                async def send(message):
+                    messages.append(message)
+
+                await main.app(scope, receive, send)
+                body = b"".join(message.get("body", b"") for message in messages if message["type"] == "http.response.body")
+                return next(message["status"] for message in messages if message["type"] == "http.response.start"), json.loads(body)
+
+            status, response_body = asyncio.run(send_request(test_token))
+            self.assertEqual(status, 200)
+            self.assertTrue(response_body["success"])
+            status, response_body = asyncio.run(send_request("wrong-token"))
+            self.assertEqual(status, 401)
+            self.assertEqual(response_body["detail"], "Invalid integration credentials")
+        finally:
+            self.db.query(main.RolloutRecord).filter(main.RolloutRecord.record_id.in_([
+                "odn-test-box", "odn-test-cable", "odn-test-other-area",
+            ])).delete(synchronize_session=False)
+            self.db.commit()
+            if previous_token is None:
+                os.environ.pop("ODN_ROLLOUT_READONLY_API_TOKEN", None)
+            else:
+                os.environ["ODN_ROLLOUT_READONLY_API_TOKEN"] = previous_token
 
     def test_hay_andalus_z1_missing_lines_require_activation_before_add(self):
         boxes = []
