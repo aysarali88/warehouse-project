@@ -40,7 +40,16 @@ from sqlalchemy import String, case, event, func, or_, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload, undefer
 
-from database import Base, SessionLocal, all_engines, all_sessionmakers, engine, get_sessionmaker, sr_engine
+from database import (
+    Base,
+    SessionLocal,
+    all_engines,
+    all_sessionmakers,
+    engine,
+    get_odn_rollout_readonly_sessionmaker,
+    get_sessionmaker,
+    sr_engine,
+)
 from models import (
     AuditLog,
     AppSession,
@@ -6718,7 +6727,10 @@ def odn_rollout_readonly(
     if offset < 0 or limit < 1 or limit > 1000:
         raise HTTPException(status_code=400, detail="offset must be non-negative and limit must be between 1 and 1000")
 
-    db = get_sessionmaker(DEFAULT_PROGRAM)()
+    readonly_sessionmaker = get_odn_rollout_readonly_sessionmaker()
+    if readonly_sessionmaker is None:
+        raise HTTPException(status_code=503, detail="ODN Rollout read-only database access is not configured")
+    db = readonly_sessionmaker()
     try:
         item_key = func.lower(func.trim(func.coalesce(RolloutRecord.item, "")))
         box_item = item_key.in_(("hub", "hubbox", "hub box", "subbox", "sub box", "endbox", "end box"))

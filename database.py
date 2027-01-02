@@ -27,6 +27,35 @@ def normalize_database_url(value: str) -> str:
     return value
 
 
+def same_database_login(first_url: str, second_url: str) -> bool:
+    first = str(first_url or "").strip()
+    second = str(second_url or "").strip()
+    if not first or not second:
+        return False
+    if first == second:
+        return True
+    try:
+        first_parsed = urlsplit(first)
+        second_parsed = urlsplit(second)
+        if not first_parsed.scheme.startswith("postgresql") or not second_parsed.scheme.startswith("postgresql"):
+            return False
+        first_identity = (
+            unquote(first_parsed.username or ""),
+            (first_parsed.hostname or "").lower(),
+            first_parsed.port or 5432,
+            unquote(first_parsed.path),
+        )
+        second_identity = (
+            unquote(second_parsed.username or ""),
+            (second_parsed.hostname or "").lower(),
+            second_parsed.port or 5432,
+            unquote(second_parsed.path),
+        )
+        return first_identity == second_identity
+    except ValueError:
+        return False
+
+
 APP_ENV = os.getenv("APP_ENV", "").strip().lower()
 
 RENDER_RUNTIME_INDICATORS = (
@@ -43,6 +72,7 @@ if APP_ENV == "test" and IS_RENDER_RUNTIME:
     raise RuntimeError("APP_ENV=test is forbidden on Render; refusing to start with a test database")
 
 TEST_DATABASE_URL = normalize_database_url(os.getenv("TEST_DATABASE_URL", ""))
+ODN_ROLLOUT_READONLY_DATABASE_URL = normalize_database_url(os.getenv("ODN_ROLLOUT_READONLY_DATABASE_URL", ""))
 
 
 def test_database_identity(url: str) -> dict:
@@ -144,8 +174,22 @@ def create_database_engine(url: str):
 engine = create_database_engine(DATABASE_URL)
 sr_engine = create_database_engine(SR_DATABASE_URL) if SR_DATABASE_URL else None
 
+# The ODN integration must never silently fall back to the application's write-capable database role.
+if APP_ENV != "test" and same_database_login(ODN_ROLLOUT_READONLY_DATABASE_URL, DATABASE_URL):
+    ODN_ROLLOUT_READONLY_DATABASE_URL = ""
+odn_rollout_readonly_engine = (
+    create_database_engine(ODN_ROLLOUT_READONLY_DATABASE_URL)
+    if ODN_ROLLOUT_READONLY_DATABASE_URL
+    else None
+)
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 SRSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=sr_engine) if sr_engine else None
+OdnRolloutReadonlySessionLocal = (
+    sessionmaker(autocommit=False, autoflush=False, bind=odn_rollout_readonly_engine)
+    if odn_rollout_readonly_engine
+    else None
+)
 Base = declarative_base()
 
 
@@ -153,6 +197,10 @@ def get_sessionmaker(program: str = DEFAULT_PROGRAM):
     if normalize_program(program) == SINGLE_RAN_PROGRAM and SRSessionLocal is not None:
         return SRSessionLocal
     return SessionLocal
+
+
+def get_odn_rollout_readonly_sessionmaker():
+    return OdnRolloutReadonlySessionLocal
 
 
 def all_engines():

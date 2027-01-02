@@ -8,16 +8,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from sqlalchemy.exc import OperationalError
 from starlette.requests import Request
 
 TEST_DB_PATH = Path(tempfile.gettempdir()) / f"fiber-map-manager-{os.getpid()}.db"
+os.environ["APP_ENV"] = "test"
+os.environ["TEST_DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 os.environ["FTTH_DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
 os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB_PATH.as_posix()}"
+os.environ["ODN_ROLLOUT_READONLY_DATABASE_URL"] = f"sqlite:///file:{TEST_DB_PATH.as_posix()}?mode=ro&uri=true"
 os.environ.pop("SR_DATABASE_URL", None)
 os.environ["SESSION_SECRET"] = "isolated-test-session-secret-at-least-thirty-two-characters-long"
 
 import main
-from database import SessionLocal
+from database import SessionLocal, same_database_login
 
 
 class FiberMapManagerTests(unittest.TestCase):
@@ -25,6 +29,8 @@ class FiberMapManagerTests(unittest.TestCase):
     def tearDownClass(cls):
         main.clear_rollout_db_cache()
         main.engine.dispose()
+        if main.odn_rollout_readonly_engine is not None:
+            main.odn_rollout_readonly_engine.dispose()
         try:
             TEST_DB_PATH.unlink()
         except FileNotFoundError:
@@ -107,6 +113,26 @@ class FiberMapManagerTests(unittest.TestCase):
 
         main.add_bera_w_taleem_x2_qlc_routes(reference)
         self.assertEqual(len(bera_x2_routes()), len(expected))
+
+    def test_odn_api_uses_a_separate_sqlite_read_only_database_connection(self):
+        self.assertIsNotNone(main.odn_rollout_readonly_engine)
+        self.assertIsNot(main.odn_rollout_readonly_engine, main.engine)
+        db = main.get_odn_rollout_readonly_sessionmaker()()
+        try:
+            self.assertGreaterEqual(db.query(main.RolloutRecord).count(), 0)
+            with self.assertRaises(OperationalError):
+                db.execute(main.text("DELETE FROM rollout_records"))
+                db.commit()
+        finally:
+            db.rollback()
+            db.close()
+
+    def test_readonly_rollout_dsn_must_not_reuse_the_application_database_login(self):
+        app_dsn = "postgresql+psycopg://warehouse_app:pw1@db.example.test:5432/warehouse"
+        same_login = "postgresql://warehouse_app:pw2@db.example.test/warehouse"
+        reader_login = "postgresql://odn_rollout_reader:pw3@db.example.test/warehouse"
+        self.assertTrue(same_database_login(app_dsn, same_login))
+        self.assertFalse(same_database_login(app_dsn, reader_login))
 
     def test_area_builder_preserves_one_decimal_actual_cable_lengths(self):
         workbook = main.Workbook()
